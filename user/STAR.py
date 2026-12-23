@@ -191,11 +191,18 @@ class star_local:
 			p[2] = None
 		atexit.unregister(self.stop)
 
+def fill_list_column(list_ctrl):
+	"""Keeps the only column of a single column report list as wide as the list itself so that long names are not cut off."""
+	def on_size(evt):
+		evt.Skip()
+		wx.CallAfter(lambda: list_ctrl.SetColumnWidth(0, list_ctrl.ClientSize.width))
+	list_ctrl.Bind(wx.EVT_SIZE, on_size)
+
 class star_client_configuration(wx.Dialog):
 	"""This dialog is activated when the user clicks the options button in the main window."""
 	def __init__(self, parent):
 		"""Composes the UI elements for the dialog."""
-		wx.Dialog.__init__(self, parent, title = "STAR Client Configuration")
+		wx.Dialog.__init__(self, parent, title = "STAR Client Configuration", style = wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
 		sizer = wx.BoxSizer(wx.VERTICAL)
 		sizer.Add(wx.StaticText(self, -1, "&Host to connect to"), 0, wx.ALL, 5)
 		self.host = wx.ComboBox(self, value = config.get("host", ""))
@@ -206,15 +213,17 @@ class star_client_configuration(wx.Dialog):
 		self.delete_host_btn = wx.Button(self, label = "&Delete saved host")
 		self.delete_host_btn.Bind(wx.EVT_BUTTON, self.on_delete_saved_host)
 		sizer.Add(self.delete_host_btn, 0, wx.ALL, 5)
-		render_path_label = wx.StaticText(self, -1, "Default &Render location")
+		sizer.Add(wx.StaticText(self, -1, "Default &Render location"), 0, wx.ALL, 5)
+		render_path_label = wx.StaticText(self, -1, "Default &Render location") # Screen readers only name the picker's text field from a label inside the picker, this copy is moved out of view below.
 		self.render_path = wx.DirPickerCtrl(self, path = config.get("render_path", os.path.join(os.getcwd(), "output")), message = "Select a default directory to render output into")
 		render_path_label.Reparent(self.render_path)
+		render_path_label.Move(0, -render_path_label.Size.height)
 		sizer.Add(self.render_path, 0, wx.EXPAND | wx.ALL, 5)
 		sizer.Add(wx.StaticText(self, -1, "Render &Filename template"), 0, wx.ALL, 5)
 		self.render_filename_template = wx.TextCtrl(self, value = config.get("render_filename_template", "{counter01}"))
 		sizer.Add(self.render_filename_template, 0, wx.EXPAND | wx.ALL, 5)
 		sizer.Add(wx.StaticText(self, -1, "Render Filename template tokens &information"), 0, wx.ALL, 5)
-		sizer.Add(wx.TextCtrl(self, style = wx.TE_MULTILINE | wx.HSCROLL | wx.TE_READONLY, value = render_filename_tokens_help()), 1, wx.EXPAND | wx.ALL, 5)
+		sizer.Add(wx.TextCtrl(self, style = wx.TE_MULTILINE | wx.HSCROLL | wx.TE_READONLY, value = render_filename_tokens_help(), size = self.FromDIP(wx.Size(-1, 60))), 1, wx.EXPAND | wx.ALL, 5)
 		sizer.Add(wx.StaticText(self, -1, "Amount of sil&ence (in milliseconds) to insert between consolidated speech clips"), 0, wx.ALL, 5)
 		self.render_consolidated_silence = wx.SpinCtrl(self, value = config.get("render_consolidated_silence", "200"), max = 5000)
 		sizer.Add(self.render_consolidated_silence, 0, wx.ALL, 5)
@@ -222,9 +231,10 @@ class star_client_configuration(wx.Dialog):
 		self.voice_preview_text = wx.TextCtrl(self, value = config.get("voice_preview_text", "Hello there, my name is {voice}."))
 		sizer.Add(self.voice_preview_text, 0, wx.EXPAND | wx.ALL, 5)
 		sizer.Add(wx.StaticText(self, -1, "&Output Device"), 0, wx.ALL, 5)
-		self.output_devices = wx.ListCtrl(self, style = wx.LC_SINGLE_SEL | wx.LC_REPORT)
+		self.output_devices = wx.ListCtrl(self, style = wx.LC_SINGLE_SEL | wx.LC_REPORT, size = self.FromDIP(wx.Size(-1, 70)))
 		self.output_devices.AppendColumn("Device name")
 		for d in playsound_devices: self.output_devices.Append([d])
+		fill_list_column(self.output_devices)
 		device_idx = self.output_devices.FindItem(0, config.get("output_device", "Default"))
 		self.output_devices.Focus(device_idx)
 		self.output_devices.Select(device_idx)
@@ -239,6 +249,8 @@ class star_client_configuration(wx.Dialog):
 		sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 5)
 		self.SetSizer(sizer)
 		sizer.Fit(self)
+		self.MinSize = self.Size
+		self.SetSize(self.Size.width, max(self.Size.height, min(self.FromDIP(850), wx.Display(parent).ClientArea.height))) # Give the two multiline fields extra room where the screen allows it.
 		self.Bind(wx.EVT_INIT_DIALOG, self.on_show)
 	def on_show(self, evt):
 		device_idx = self.output_devices.FindItem(0, config.get("output_device", "Default"))
@@ -247,6 +259,7 @@ class star_client_configuration(wx.Dialog):
 		self.host.SetItems(config.get("previous_hosts", ["local"]))
 		self.host.Value = config.get("host", "")
 		self.host.SetFocus()
+		self.CentreOnScreen()
 		self.delete_host_btn.Enabled = self.host.Value != "local" and self.host.FindString(self.host.Value) != wx.NOT_FOUND
 	def on_clear_cache(self, evt):
 		self.Parent.speech_cache = {}
@@ -290,21 +303,39 @@ class star_client(wx.Frame):
 	"""The main STAR client application."""
 	def __init__(self, parent = None):
 		"""The function that sets up and composes the app, from it's UI elements to the remote websocket connection."""
-		wx.Frame.__init__(self, parent, title = "STAR Client", size = (1024, 1024))
+		wx.Frame.__init__(self, parent, title = "STAR Client")
+		screen = wx.Display(self).ClientArea
+		self.MinSize = (min(self.FromDIP(500), screen.width), min(self.FromDIP(550), screen.height))
+		self.Size = (min(self.FromDIP(1024), screen.width), min(self.FromDIP(1024), screen.height))
 		self.configuration = star_client_configuration(self)
 		self.main_panel = wx.Panel(self)
 		self.connecting_panel = wx.Panel(self)
 		self.connecting_label = wx.StaticText(self.connecting_panel, -1, "Connecting..." if "host" in config and config["host"] != "" else "Host not configured.")
+		self.connecting_message = self.connecting_label.Label # The label itself gains newlines when wrapped, so comparisons are made against this.
 		self.run_local_btn = wx.Button(self.connecting_panel, label = "Run &locally")
 		self.run_local_btn.Bind(wx.EVT_BUTTON, self.on_run_local)
 		self.run_local_btn.Enabled = config.get("host", "") != "local"
-		wx.Button(self.connecting_panel, label = "&Options").Bind(wx.EVT_BUTTON, self.on_options)
-		wx.Button(self.connecting_panel, label = "&Exit").Bind(wx.EVT_BUTTON, self.on_exit_btn)
+		connecting_options_btn = wx.Button(self.connecting_panel, label = "&Options")
+		connecting_options_btn.Bind(wx.EVT_BUTTON, self.on_options)
+		connecting_exit_btn = wx.Button(self.connecting_panel, label = "&Exit")
+		connecting_exit_btn.Bind(wx.EVT_BUTTON, self.on_exit_btn)
+		connecting_buttons = wx.BoxSizer(wx.HORIZONTAL)
+		for btn in (self.run_local_btn, connecting_options_btn, connecting_exit_btn): connecting_buttons.Add(btn, 0, wx.ALL, 5)
+		connecting_sizer = wx.BoxSizer(wx.VERTICAL)
+		connecting_sizer.AddStretchSpacer()
+		connecting_sizer.Add(self.connecting_label, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.ALL, 10)
+		connecting_sizer.Add(connecting_buttons, 0, wx.ALIGN_CENTER_HORIZONTAL)
+		connecting_sizer.AddStretchSpacer()
+		self.connecting_panel.SetSizer(connecting_sizer)
+		self.connecting_panel.Bind(wx.EVT_SIZE, self.on_connecting_panel_size)
 		self.main_sizer = wx.BoxSizer(wx.VERTICAL)
-		wx.StaticText(self.main_panel, -1, "&Voices")
+		self.main_sizer.Add(wx.StaticText(self.main_panel, -1, "&Voices"), 0, wx.ALL, 5)
 		self.voices_list = VirtualSmartList(parent = self.main_panel, style = wx.LC_REPORT | wx.LC_SINGLE_SEL, get_virtual_item = lambda v: self.voices[v], update_cache = lambda v_from, v_to: self.voices[v_from:v_to + 1])
 		self.voices_list.SetLabel("Voices")
 		self.voices_list.set_columns([Column(title = "voice name", model_field = "name", width = 300)])
+		self.voices_list.control.control.MinSize = self.FromDIP(wx.Size(-1, 80))
+		fill_list_column(self.voices_list.control.control)
+		self.main_sizer.Add(self.voices_list.control.control, 2, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
 		self.voices_list.control.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_preview_voice)
 		copy_voicename_id = wx.NewIdRef()
 		self.voice_find_id = wx.NewIdRef()
@@ -315,9 +346,9 @@ class star_client(wx.Frame):
 		self.Bind(wx.EVT_MENU, self.on_find_voice, id = self.voice_find_next_id)
 		self.Bind(wx.EVT_MENU, self.on_find_voice, id = self.voice_find_prev_id)
 		self.voices_list.control.control.SetAcceleratorTable(wx.AcceleratorTable([(wx.ACCEL_CTRL, ord('c'), copy_voicename_id), (wx.ACCEL_CTRL, ord("f"), self.voice_find_id), (wx.ACCEL_NORMAL, wx.WXK_F3, self.voice_find_next_id), (wx.ACCEL_SHIFT, wx.WXK_F3, self.voice_find_prev_id)]))
-		self.quickspeak, quickspeak_label = self.create_labeled_control("&Quickspeak", wx.TextCtrl, self.main_panel, style = wx.TE_PROCESS_ENTER | wx.TE_MULTILINE | wx.HSCROLL)
+		self.quickspeak, quickspeak_label = self.create_labeled_control("&Quickspeak", wx.TextCtrl, self.main_panel, size = self.FromDIP(wx.Size(-1, 70)), style = wx.TE_PROCESS_ENTER | wx.TE_MULTILINE | wx.HSCROLL)
 		self.quickspeak.Bind(wx.EVT_TEXT_ENTER, self.on_quickspeak)
-		self.script, script_label = self.create_labeled_control("Enter &Script", wx.TextCtrl, self.main_panel, size = (768, 512), style = wx.TE_MULTILINE | wx.TE_RICH2 | wx.HSCROLL)
+		self.script, script_label = self.create_labeled_control("Enter &Script", wx.TextCtrl, self.main_panel, proportion = 3, size = self.FromDIP(wx.Size(-1, 100)), style = wx.TE_MULTILINE | wx.TE_RICH2 | wx.HSCROLL)
 		self.preview_prev_id = wx.NewIdRef()
 		self.preview_next_id = wx.NewIdRef()
 		self.preview_cur_id = wx.NewIdRef()
@@ -337,11 +368,10 @@ class star_client(wx.Frame):
 		options_btn.Bind(wx.EVT_BUTTON, self.on_options)
 		exit_btn = wx.Button(self.main_panel, id = wx.NewIdRef(), label = "E&xit")
 		exit_btn.Bind(wx.EVT_BUTTON, self.on_exit_btn)
-		self.main_sizer.Add(self.render_btn, 3, wx.ALL | wx.EXPAND, 5)
-		self.main_sizer.Add(self.render_progress, 3, wx.ALL | wx.EXPAND, 5)
-		self.main_sizer.Add(options_btn, 3, wx.ALL | wx.EXPAND, 5)
-		self.main_sizer.Add(exit_btn, 3, wx.ALL | wx.EXPAND, 5)
-		self.main_sizer.SetSizeHints(self.main_panel)
+		self.main_sizer.Add(self.render_progress, 0, wx.ALL | wx.EXPAND, 5)
+		main_buttons = wx.BoxSizer(wx.HORIZONTAL)
+		for btn in (self.render_btn, options_btn, exit_btn): main_buttons.Add(btn, 1, wx.ALL, 5)
+		self.main_sizer.Add(main_buttons, 0, wx.EXPAND)
 		self.main_panel.SetSizer(self.main_sizer)
 		toggle_speaking_id = wx.NewIdRef()
 		self.main_panel.Bind(wx.EVT_MENU, self.on_toggle_speaking, id = toggle_speaking_id)
@@ -373,6 +403,7 @@ class star_client(wx.Frame):
 		sizer.Add(self.connecting_panel, 1, wx.EXPAND)
 		sizer.Add(self.main_panel, 1, wx.EXPAND)
 		self.SetSizer(sizer)
+		self.Layout()
 		self.connection_abort = threading.Event()
 		if "host" in config and config["host"] != "" and not self.configuration.validate():
 			r = self.on_options()
@@ -381,12 +412,12 @@ class star_client(wx.Frame):
 			self.connection_thread = threading.Thread(target = self.connect, args = [config.get("host", "") if not self.local else "ws://127.0.0.1:7774"], daemon = True)
 			self.connection_thread.start()
 		else: self.connection_thread = None
-	def create_labeled_control(self, label, control_class, *args, **kwargs):
+	def create_labeled_control(self, label, control_class, *args, proportion = 0, **kwargs):
 		"""Helper function that creates static label text for a control, then returns a two item tuple with the control argument as passed followed by the wx.StaticText object created for the label."""
 		label_object = wx.StaticText(self.main_panel, -1, label)
-		self.main_sizer.Add(label_object, 1, wx.EXPAND | wx.ALL, 1)
+		self.main_sizer.Add(label_object, 0, wx.LEFT | wx.RIGHT | wx.TOP, 5)
 		control = control_class(*args, **kwargs)
-		self.main_sizer.Add(control, 3, wx.EXPAND | wx.BOTTOM, 10)
+		self.main_sizer.Add(control, proportion, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
 		return (control, label_object)
 	def check_local(self):
 		"""If the host is 'local', set up a star_local object. Otherwise, destroy it thus terminating the child coagulator and providers. Returns false if the connection thread should not be started because the local stack failed to be set up."""
@@ -546,6 +577,7 @@ class star_client(wx.Frame):
 		self.render_progress.Range = self.render_total
 		self.render_progress.Value = 0
 		self.render_progress.Show()
+		self.main_panel.Layout()
 		self.last_renderable_lines = renderable_lines
 		for l in renderable_lines:
 			if not self.render_total: return # render canceled
@@ -571,6 +603,7 @@ class star_client(wx.Frame):
 		self.render_btn.Label = "&Render to Disc"
 		playsound("audio/complete.ogg" if not canceled else "audio/cancel.ogg")
 		self.render_progress.Hide()
+		self.main_panel.Layout()
 	def on_run_local(self, evt):
 		"""If this button is clicked from the connection panel, spin up a local STAR stack and initiate a connection to it."""
 		if self.local:
@@ -635,14 +668,27 @@ class star_client(wx.Frame):
 		self.speech_requests_text = {}
 		self.voices = []
 		self.voices_list.update_count(len(self.voices))
-		label_change = self.connecting_label.Label != label
-		self.connecting_label.Label = label
+		label_change = self.connecting_message != label
+		self.set_connecting_message(label)
 		self.connecting_panel.Show()
 		if label_change: self.connecting_label.SetFocus()
 		self.main_panel.Hide()
+		self.Layout()
+		self.wrap_connecting_message()
 		if full and self.check_local():
 			self.connection_thread = threading.Thread(target = self.connect, args = [config.get("host", "") if not self.local else "ws://127.0.0.1:7774"], daemon = True)
 			self.connection_thread.start()
+	def set_connecting_message(self, message):
+		self.connecting_message = message
+		self.wrap_connecting_message()
+	def wrap_connecting_message(self):
+		"""Displays the connection status, wrapping long error messages to the width of the window."""
+		self.connecting_label.SetLabelText(self.connecting_message)
+		self.connecting_label.Wrap(max(self.connecting_panel.ClientSize.width - self.FromDIP(20), self.FromDIP(200)))
+		self.connecting_panel.Layout()
+	def on_connecting_panel_size(self, evt):
+		self.wrap_connecting_message()
+		evt.Skip()
 	def connect(self, host):
 		"""The bulk of the websocket handling logic, runs as an extra thread during the entire live state of a connection which post our custom wx EVT_REMOTE events which will in turn call into various helper methods such as on_connect, on_remote_binary, on_remote_message etc."""
 		self.connection_abort.clear()
@@ -677,7 +723,7 @@ class star_client(wx.Frame):
 		evt = evt.data
 		if "connect" in evt: self.on_connect(evt["connect"])
 		elif "fail" in evt:
-			if self.connecting_label.Label != evt["fail"]: playsound("audio/error.ogg")
+			if self.connecting_message != evt["fail"]: playsound("audio/error.ogg")
 			self.reconnect(evt["fail"], False)
 		elif "binary" in evt: self.on_remote_binary(evt["websocket"], evt["binary"])
 		elif "message" in evt: self.on_remote_message(evt["websocket"], evt["message"])
@@ -688,7 +734,7 @@ class star_client(wx.Frame):
 		if not self.initial_connection:
 			self.initial_connection = True
 			self.connecting_panel.Hide()
-			self.connecting_label.Label = "Connecting..."
+			self.set_connecting_message("Connecting...")
 			self.main_panel.Show()
 			self.Layout()
 			self.main_panel.SetFocus()
